@@ -186,6 +186,52 @@ export function createOfflineStore(raw, { onChange, hasSession } = {}) {
       }
     },
 
+    // Loads a whole collection (e.g. "log:") with as few requests as possible: one light query for ids and
+    // update times, then one query for only the rows that changed since last time. Unchanged rows come from
+    // the on-device cache, so photos inside rows are not downloaded again on every refresh.
+    // Returns [{ key, value }]. Falls back to the cache when offline.
+    async sync(prefix) {
+      await loadOutbox();
+      if (outbox.length && navigator.onLine !== false) await flush();
+      const metaKey = "meta:idx:" + prefix;
+      let seen = {};
+      try { seen = (await kvGet(metaKey)) || {}; } catch {}
+      let keys;
+      try {
+        if (!raw.index || !raw.getMany) throw Object.assign(new Error("no index"), { fallback: true });
+        const idx = await raw.index(prefix);
+        keys = idx.map((r) => r.key);
+        const changed = idx.filter((r) => seen[r.key] !== r.updated).map((r) => r.key);
+        for (let i = 0; i < changed.length; i += 80) {
+          const rows = await raw.getMany(prefix, changed.slice(i, i + 80));
+          for (const r of rows) await kvPut("shared:" + r.key, r.value).catch(() => {});
+        }
+        const next = {};
+        idx.forEach((r) => { next[r.key] = r.updated; });
+        Object.keys(seen).forEach((k) => { if (!(k in next)) kvDel("shared:" + k).catch(() => {}); });
+        await kvPut(metaKey, next).catch(() => {});
+      } catch (err) {
+        if (err && err.fallback) {
+          const r = await api.list(prefix, true);
+          const vals = await Promise.all(r.keys.map((k) => api.get(k, true)));
+          return vals.filter(Boolean).map((v) => ({ key: v.key, value: v.value }));
+        }
+        if (!isNetworkError(err)) console.warn("Chalkline: sync failed, using the saved copy", prefix, err);
+        keys = Object.keys(seen);
+        if (!keys.length) keys = (await kvKeys().catch(() => [])).filter((k) => typeof k === "string" && k.startsWith("shared:" + prefix)).map((k) => k.slice(7));
+      }
+      const set = new Set(keys);
+      outbox.forEach((o) => { if (o.key.startsWith(prefix)) { if (o.op === "set") set.add(o.key); else set.delete(o.key); } });
+      const out = [];
+      for (const k of set) {
+        const pending = pendingFor(k);
+        if (pending) { if (pending.op === "set") out.push({ key: k, value: pending.value }); continue; }
+        const v = await kvGet("shared:" + k).catch(() => undefined);
+        if (v !== undefined) out.push({ key: k, value: v });
+      }
+      return out;
+    },
+
     async list(prefix, shared) {
       if (!shared) return raw.list(prefix, shared);
       await loadOutbox();

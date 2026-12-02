@@ -1,5 +1,5 @@
 // Chalkline service worker: makes the app installable and lets the shell load offline.
-const CACHE = "chalkline-v27";
+const CACHE = "chalkline-v28";
 const SHELL = ["./", "./index.html", "./chalkline.bundle.js", "./offline-store.js", "./beta.js", "./videobeta.js", "./videotrack.js", "./mp4-muxer.js", "./holds.js", "./stickman.js", "./technique.js", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -19,7 +19,8 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
-  const isLib = url.hostname === "esm.sh"; // versioned, safe to serve from cache
+  // versioned libraries and the movement-tracker model: safe to keep, so they work offline after the first use
+  const isLib = url.hostname === "esm.sh" || (url.hostname === "cdn.jsdelivr.net" && url.pathname.startsWith("/npm/@mediapipe/")) || (url.hostname === "storage.googleapis.com" && url.pathname.startsWith("/mediapipe-models/"));
   if (!sameOrigin && !isLib) return; // never touch Supabase / API traffic
 
   if (isLib) {

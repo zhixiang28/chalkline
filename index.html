@@ -3,20 +3,20 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#E7E3D8" />
+<meta name="theme-color" content="#121310" />
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="icons/icon-192.png" />
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" />
 <meta name="apple-mobile-web-app-title" content="Chalkline" />
 <title>Chalkline — Climbing Log</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
-  html, body, #root { margin: 0; padding: 0; min-height: 100vh; background: #E7E3D8; }
+  html, body, #root { margin: 0; padding: 0; min-height: 100vh; background: #121310; }
   * { box-sizing: border-box; }
 </style>
 <script type="importmap">
@@ -127,6 +127,31 @@
   };
 
   const rawStorage = {
+    // light list of a collection: ids and last-update times only
+    async index(prefixArg) {
+      const clean = prefixArg && prefixArg.endsWith(":") ? prefixArg.slice(0, -1) : prefixArg;
+      const cfg = TABLE_MAP[clean];
+      if (!cfg) return [];
+      const out = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from(cfg.table).select(`${cfg.idCol},updated_at`).range(from, from + 999);
+        if (error) throw error;
+        (data || []).forEach((r) => out.push({ key: `${clean}:${r[cfg.idCol]}`, updated: r.updated_at || "" }));
+        if (!data || data.length < 1000) break;
+      }
+      return out;
+    },
+    // several rows of one collection in one request
+    async getMany(prefixArg, keys) {
+      const clean = prefixArg && prefixArg.endsWith(":") ? prefixArg.slice(0, -1) : prefixArg;
+      const cfg = TABLE_MAP[clean];
+      if (!cfg || !keys.length) return [];
+      const ids = keys.map((k) => parseKey(k).id);
+      const { data, error } = await supabase.from(cfg.table).select(`${cfg.idCol},data`).in(cfg.idCol, ids);
+      if (error) throw error;
+      return (data || []).map((r) => ({ key: `${clean}:${r[cfg.idCol]}`, value: JSON.stringify(r.data) }));
+    },
+
     async get(key, shared) {
       if (!shared) {
         const v = localStorage.getItem("chalkline_local:" + key);
