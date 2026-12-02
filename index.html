@@ -3,20 +3,20 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#E7E3D8" />
+<meta name="theme-color" content="#121310" />
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" type="image/png" href="icons/icon-192.png" />
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black" />
 <meta name="apple-mobile-web-app-title" content="Chalkline" />
 <title>Chalkline — Climbing Log</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
-  html, body, #root { margin: 0; padding: 0; min-height: 100vh; background: #E7E3D8; }
+  html, body, #root { margin: 0; padding: 0; min-height: 100vh; background: #121310; }
   * { box-sizing: border-box; }
 </style>
 <script type="importmap">
@@ -126,7 +126,63 @@
     },
   };
 
+  // Photos are kept in Storage, not inside the JSON rows: before a row is saved, every embedded
+  // image (data:image/...) is uploaded once and replaced by its public link. Files are named by a
+  // hash of their content, so saving the same photo twice uploads it once.
+  const PHOTO_BUCKET = "photos";
+  async function sha256Hex(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  async function uploadDataUrl(dataUrl, uid) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(dataUrl);
+    if (!m) return dataUrl;
+    const ext = m[1] === "image/png" ? "png" : m[1] === "image/webp" ? "webp" : "jpg";
+    const path = `${uid}/${(await sha256Hex(dataUrl)).slice(0, 40)}.${ext}`;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const { error } = await supabase.storage.from(PHOTO_BUCKET).upload(path, new Blob([bytes], { type: m[1] }), { contentType: m[1], cacheControl: "31536000", upsert: false });
+    if (error && !/exists|duplicate/i.test(error.message || "") && error.statusCode !== "409" && error.status !== 409) throw error;
+    return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+  }
+  async function moveImagesOut(value, uid) {
+    if (typeof value === "string") return value.startsWith("data:image/") && value.length > 1000 ? uploadDataUrl(value, uid) : value;
+    if (Array.isArray(value)) return Promise.all(value.map((v) => moveImagesOut(v, uid)));
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const k of Object.keys(value)) out[k] = await moveImagesOut(value[k], uid);
+      return out;
+    }
+    return value;
+  }
+
   const rawStorage = {
+    // light list of a collection: ids and last-update times only
+    async index(prefixArg) {
+      const clean = prefixArg && prefixArg.endsWith(":") ? prefixArg.slice(0, -1) : prefixArg;
+      const cfg = TABLE_MAP[clean];
+      if (!cfg) return [];
+      const out = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from(cfg.table).select(`${cfg.idCol},updated_at`).range(from, from + 999);
+        if (error) throw error;
+        (data || []).forEach((r) => out.push({ key: `${clean}:${r[cfg.idCol]}`, updated: r.updated_at || "" }));
+        if (!data || data.length < 1000) break;
+      }
+      return out;
+    },
+    // several rows of one collection in one request
+    async getMany(prefixArg, keys) {
+      const clean = prefixArg && prefixArg.endsWith(":") ? prefixArg.slice(0, -1) : prefixArg;
+      const cfg = TABLE_MAP[clean];
+      if (!cfg || !keys.length) return [];
+      const ids = keys.map((k) => parseKey(k).id);
+      const { data, error } = await supabase.from(cfg.table).select(`${cfg.idCol},data`).in(cfg.idCol, ids);
+      if (error) throw error;
+      return (data || []).map((r) => ({ key: `${clean}:${r[cfg.idCol]}`, value: JSON.stringify(r.data) }));
+    },
+
     async get(key, shared) {
       if (!shared) {
         const v = localStorage.getItem("chalkline_local:" + key);
@@ -148,7 +204,12 @@
       const { prefix, id } = parseKey(key);
       const cfg = TABLE_MAP[prefix];
       if (!cfg) throw new Error("Unknown storage key prefix: " + prefix);
-      const parsed = JSON.parse(value);
+      let parsed = JSON.parse(value);
+      if (value.includes("data:image/")) {
+        const { data: auth } = await supabase.auth.getSession();
+        const uid = auth && auth.session && auth.session.user && auth.session.user.id;
+        if (uid) parsed = await moveImagesOut(parsed, uid);
+      }
       const row = { [cfg.idCol]: id, data: parsed, updated_at: new Date().toISOString() };
       if (prefix === "log") { row.author_slug = parsed.authorSlug; row.privacy = parsed.privacy || "public"; }
       if (prefix === "session") { row.creator_slug = parsed.creatorSlug; }

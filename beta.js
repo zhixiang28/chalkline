@@ -376,7 +376,7 @@ export function BetaEditor({ photo, beta, onSave, onCancel }) {
 
   useEffect(() => {
     let dead = false;
-    const img = new Image();
+    const img = new Image(); img.crossOrigin = "anonymous";
     img.onload = () => setTimeout(() => {
       if (dead) return;
       try {
@@ -756,7 +756,7 @@ async function encodeWithWebCodecs(canvas, frame, total, W, H, onProgress) {
 export async function recordBetaVideo({ photo, beta, title, subtitle, build, onProgress }) {
   const moves = (beta && beta.moves) || [];
   const groups = groupMoves(moves), n = groups.length;
-  const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = photo; });
+  const img = await new Promise((res, rej) => { const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => res(im); im.onerror = rej; im.src = photo; });
   const W = 720, H = 1280, canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d");
