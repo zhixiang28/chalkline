@@ -609,7 +609,7 @@ function resizeImage(file, maxWidth = 900, quality = 0.6) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (e) => {
-      const img = new Image();
+      const img = new Image(); img.crossOrigin = "anonymous";
       img.onload = () => {
         const scale = Math.min(1, maxWidth / img.width);
         const canvas = document.createElement("canvas");
@@ -2665,13 +2665,13 @@ function ShareCardModal({ data, onClose }) {
     if (isProfile) {
       const link = `${window.location.origin}${window.location.pathname}?u=${encodeURIComponent(data.username || "")}`;
       const loadPhoto = data.photo ? new Promise((resolve) => {
-        const im = new Image();
+        const im = new Image(); im.crossOrigin = "anonymous";
         im.onload = () => resolve(im);
         im.onerror = () => resolve(null);
         im.src = data.photo;
       }) : Promise.resolve(null);
       const loadQr = generateQRDataUrl(link, 260).then((url) => new Promise((resolve) => {
-        const im = new Image();
+        const im = new Image(); im.crossOrigin = "anonymous";
         im.onload = () => resolve(im);
         im.onerror = () => resolve(null);
         im.src = url;
@@ -2692,7 +2692,7 @@ function ShareCardModal({ data, onClose }) {
       };
       const src = clSummarySrc(design, customBg, heroPhoto, data);
       if (src) {
-        const img = new Image();
+        const img = new Image(); img.crossOrigin = "anonymous";
         img.onload = () => renderCard(img);
         img.onerror = () => renderCard(null);
         img.src = src;
@@ -2708,7 +2708,7 @@ function ShareCardModal({ data, onClose }) {
       finish();
     };
     if (data.photo) {
-      const img = new Image();
+      const img = new Image(); img.crossOrigin = "anonymous";
       img.onload = () => render(img);
       img.onerror = () => render(null);
       img.src = data.photo;
@@ -2735,7 +2735,7 @@ function ShareCardModal({ data, onClose }) {
         setThumbs((t) => ({ ...t, [d.id]: sm.toDataURL("image/jpeg", 0.8) }));
       };
       const src = clSummarySrc(d.id, customBg, heroPhoto, data);
-      if (src) { const im = new Image(); im.onload = () => go(im); im.onerror = () => go(null); im.src = src; } else go(null);
+      if (src) { const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => go(im); im.onerror = () => go(null); im.src = src; } else go(null);
     });
     return () => { dead = true; };
   }, [data, customBg, cardBg]);
@@ -2911,7 +2911,7 @@ function SocialPostCard({ entry, profile, comments, me, allLogs, onComment, onKu
   const attachedClimb = attachedUpdate && attachedUpdate.climbs && attachedUpdate.climbs.length > 0 ? attachedUpdate.climbs[0] : null;
   useEffect(() => {
     if (!photos[0]) return;
-    const img = new Image();
+    const img = new Image(); img.crossOrigin = "anonymous";
     img.onload = () => {
       if (img.naturalWidth && img.naturalHeight) setAspectRatio(img.naturalWidth / img.naturalHeight);
     };

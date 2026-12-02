@@ -126,6 +126,37 @@
     },
   };
 
+  // Photos are kept in Storage, not inside the JSON rows: before a row is saved, every embedded
+  // image (data:image/...) is uploaded once and replaced by its public link. Files are named by a
+  // hash of their content, so saving the same photo twice uploads it once.
+  const PHOTO_BUCKET = "photos";
+  async function sha256Hex(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  async function uploadDataUrl(dataUrl, uid) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.*)$/s.exec(dataUrl);
+    if (!m) return dataUrl;
+    const ext = m[1] === "image/png" ? "png" : m[1] === "image/webp" ? "webp" : "jpg";
+    const path = `${uid}/${(await sha256Hex(dataUrl)).slice(0, 40)}.${ext}`;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const { error } = await supabase.storage.from(PHOTO_BUCKET).upload(path, new Blob([bytes], { type: m[1] }), { contentType: m[1], cacheControl: "31536000", upsert: false });
+    if (error && !/exists|duplicate/i.test(error.message || "") && error.statusCode !== "409" && error.status !== 409) throw error;
+    return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+  }
+  async function moveImagesOut(value, uid) {
+    if (typeof value === "string") return value.startsWith("data:image/") && value.length > 1000 ? uploadDataUrl(value, uid) : value;
+    if (Array.isArray(value)) return Promise.all(value.map((v) => moveImagesOut(v, uid)));
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const k of Object.keys(value)) out[k] = await moveImagesOut(value[k], uid);
+      return out;
+    }
+    return value;
+  }
+
   const rawStorage = {
     // light list of a collection: ids and last-update times only
     async index(prefixArg) {
@@ -173,7 +204,12 @@
       const { prefix, id } = parseKey(key);
       const cfg = TABLE_MAP[prefix];
       if (!cfg) throw new Error("Unknown storage key prefix: " + prefix);
-      const parsed = JSON.parse(value);
+      let parsed = JSON.parse(value);
+      if (value.includes("data:image/")) {
+        const { data: auth } = await supabase.auth.getSession();
+        const uid = auth && auth.session && auth.session.user && auth.session.user.id;
+        if (uid) parsed = await moveImagesOut(parsed, uid);
+      }
       const row = { [cfg.idCol]: id, data: parsed, updated_at: new Date().toISOString() };
       if (prefix === "log") { row.author_slug = parsed.authorSlug; row.privacy = parsed.privacy || "public"; }
       if (prefix === "session") { row.creator_slug = parsed.creatorSlug; }
