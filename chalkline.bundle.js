@@ -3162,12 +3162,13 @@ function HomeTab({ me, profile, saveProfile, allProfiles, refreshAll, logs, comm
 }
 function FeedTab({ me, profile, logs, profiles, commentsMap, addComment, toggleKudo, deleteLog, addTry, togglePrivacy, toggleSave, onOpenProfile, onEnlarge, onOpenNewPost, onShare, allLogs, onOpenLogDetail }) {
   const [feedTab, setFeedTab] = useState("suggested");
+  const [shown, setShown] = useState(15); // draw the feed in pages so long feeds stay quick
   const notBlocked = (l) => !isBlockedEitherWay(profile, profiles[l.authorSlug]);
   const visible = logs.filter((l) => l.kind !== "climb" && l.kind !== "deal" && (l.privacy !== "private" || l.authorSlug === me) && notBlocked(l));
   let scoped = visible;
   if (feedTab === "following") scoped = visible.filter((l) => (profile.following || []).includes(l.authorSlug));
   const filtered = scoped.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  return React.createElement("div", { className: "cl-tab", style: { position: "relative", minHeight: "60vh" } }, React.createElement("div", { className: "cl-tabbar cl-tabbar-even" }, React.createElement("div", { className: "cl-tabs", role: "tablist" }, React.createElement("button", { className: feedTab === "following" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("following") }, "Following"), React.createElement("button", { className: feedTab === "suggested" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("suggested") }, "Suggested"))), filtered.length === 0 && React.createElement("p", { className: "cl-empty" }, "Nothing here yet."), filtered.map((entry) => React.createElement(
+  return React.createElement("div", { className: "cl-tab", style: { position: "relative", minHeight: "60vh" } }, React.createElement("div", { className: "cl-tabbar cl-tabbar-even" }, React.createElement("div", { className: "cl-tabs", role: "tablist" }, React.createElement("button", { className: feedTab === "following" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("following") }, "Following"), React.createElement("button", { className: feedTab === "suggested" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("suggested") }, "Suggested"))), filtered.length === 0 && React.createElement("p", { className: "cl-empty" }, "Nothing here yet."), filtered.slice(0, shown).map((entry) => React.createElement(
     PostCard,
     {
       key: entry.id,
@@ -3188,7 +3189,7 @@ function FeedTab({ me, profile, logs, profiles, commentsMap, addComment, toggleK
       hideLogActions: true,
       onOpenLogDetail
     }
-  )));
+  )), filtered.length > shown && React.createElement("button", { type: "button", className: "cl-btn-ghost cl-full", style: { margin: "8px 0 24px" }, onClick: () => setShown((n) => n + 15) }, `Show more (${filtered.length - shown})`));
 }
 function downloadSessionICS(session, hostName) {
   const pad = (n) => String(n).padStart(2, "0");
