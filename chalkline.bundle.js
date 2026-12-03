@@ -582,6 +582,19 @@ async function safeSet(key, value, shared) {
   }
 }
 // a whole shared collection as [{ key, value }]: one incremental request when the storage supports it
+// comment rows ("comment:<id>", each with postId) grouped per log or session, oldest first
+function groupComments(rows) {
+  const map = {};
+  rows.forEach((r) => {
+    try {
+      const cm = JSON.parse(r.value);
+      if (!cm || !cm.postId) return;
+      (map[cm.postId] = map[cm.postId] || []).push(cm);
+    } catch {}
+  });
+  Object.values(map).forEach((arr) => arr.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0)));
+  return map;
+}
 const loadAllInFlight = {};
 function safeLoadAll(prefix) {
   if (!loadAllInFlight[prefix]) loadAllInFlight[prefix] = loadAllNow(prefix).finally(() => { delete loadAllInFlight[prefix]; });
@@ -3149,12 +3162,13 @@ function HomeTab({ me, profile, saveProfile, allProfiles, refreshAll, logs, comm
 }
 function FeedTab({ me, profile, logs, profiles, commentsMap, addComment, toggleKudo, deleteLog, addTry, togglePrivacy, toggleSave, onOpenProfile, onEnlarge, onOpenNewPost, onShare, allLogs, onOpenLogDetail }) {
   const [feedTab, setFeedTab] = useState("suggested");
+  const [shown, setShown] = useState(15); // draw the feed in pages so long feeds stay quick
   const notBlocked = (l) => !isBlockedEitherWay(profile, profiles[l.authorSlug]);
   const visible = logs.filter((l) => l.kind !== "climb" && l.kind !== "deal" && (l.privacy !== "private" || l.authorSlug === me) && notBlocked(l));
   let scoped = visible;
   if (feedTab === "following") scoped = visible.filter((l) => (profile.following || []).includes(l.authorSlug));
   const filtered = scoped.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  return React.createElement("div", { className: "cl-tab", style: { position: "relative", minHeight: "60vh" } }, React.createElement("div", { className: "cl-tabbar cl-tabbar-even" }, React.createElement("div", { className: "cl-tabs", role: "tablist" }, React.createElement("button", { className: feedTab === "following" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("following") }, "Following"), React.createElement("button", { className: feedTab === "suggested" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("suggested") }, "Suggested"))), filtered.length === 0 && React.createElement("p", { className: "cl-empty" }, "Nothing here yet."), filtered.map((entry) => React.createElement(
+  return React.createElement("div", { className: "cl-tab", style: { position: "relative", minHeight: "60vh" } }, React.createElement("div", { className: "cl-tabbar cl-tabbar-even" }, React.createElement("div", { className: "cl-tabs", role: "tablist" }, React.createElement("button", { className: feedTab === "following" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("following") }, "Following"), React.createElement("button", { className: feedTab === "suggested" ? "cl-tbtab active" : "cl-tbtab", role: "tab", onClick: () => setFeedTab("suggested") }, "Suggested"))), filtered.length === 0 && React.createElement("p", { className: "cl-empty" }, "Nothing here yet."), filtered.slice(0, shown).map((entry) => React.createElement(
     PostCard,
     {
       key: entry.id,
@@ -3175,7 +3189,7 @@ function FeedTab({ me, profile, logs, profiles, commentsMap, addComment, toggleK
       hideLogActions: true,
       onOpenLogDetail
     }
-  )));
+  )), filtered.length > shown && React.createElement("button", { type: "button", className: "cl-btn-ghost cl-full", style: { margin: "8px 0 24px" }, onClick: () => setShown((n) => n + 15) }, `Show more (${filtered.length - shown})`));
 }
 function downloadSessionICS(session, hostName) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -3375,30 +3389,22 @@ function ChalklineApp() {
     return map;
   }, []);
   const loadLogs = useCallback(async () => {
-    const [rows, cRows] = await Promise.all([safeLoadAll("log:"), safeLoadAll("comments:")]);
+    const [rows, cRows] = await Promise.all([safeLoadAll("log:"), safeLoadAll("comment:")]);
     const arr = rows.map((r) => normalizeClimbEntry(JSON.parse(r.value)));
     setLogs(arr);
-    const byKey = {};
-    cRows.forEach((r) => { byKey[r.key] = r.value; });
+    const grouped = groupComments(cRows);
     const cMap = {};
-    arr.forEach((l) => {
-      const v = byKey[`comments:${l.id}`];
-      cMap[l.id] = v ? JSON.parse(v) : [];
-    });
+    arr.forEach((l) => { cMap[l.id] = grouped[l.id] || []; });
     setCommentsMap((prev) => ({ ...prev, ...cMap }));
     return arr;
   }, []);
   const loadSessions = useCallback(async () => {
-    const [rows, cRows] = await Promise.all([safeLoadAll("session:"), safeLoadAll("comments:")]);
+    const [rows, cRows] = await Promise.all([safeLoadAll("session:"), safeLoadAll("comment:")]);
     const arr = rows.map((r) => JSON.parse(r.value));
     setSessions(arr);
-    const byKey = {};
-    cRows.forEach((r) => { byKey[r.key] = r.value; });
+    const grouped = groupComments(cRows);
     const cMap = {};
-    arr.forEach((s) => {
-      const v = byKey[`comments:${s.id}`];
-      cMap[s.id] = v ? JSON.parse(v) : [];
-    });
+    arr.forEach((s) => { cMap[s.id] = grouped[s.id] || []; });
     setCommentsMap((prev) => ({ ...prev, ...cMap }));
   }, []);
   const refreshAll = useCallback(async () => {
@@ -3715,27 +3721,33 @@ function ChalklineApp() {
   };
   const addComment = async (logId, text) => {
     const author = profiles[me];
-    const current = commentsMap[logId] || [];
-    const next = [...current, { authorSlug: me, authorName: author.name, text, timestamp: Date.now() }];
-    await safeSet(`comments:${logId}`, JSON.stringify(next), true);
-    setCommentsMap((m) => ({ ...m, [logId]: next }));
+    const cm = { id: uid(), postId: logId, authorSlug: me, authorName: author.name, text, timestamp: Date.now() };
+    setCommentsMap((m) => ({ ...m, [logId]: [...(m[logId] || []), cm] }));
+    await safeSet(`comment:${cm.id}`, JSON.stringify(cm), true);
+  };
+  // likes and saves change only that list on the server; the screen updates right away and rolls back if it fails
+  const toggleListOnServer = async (logId, field, optimistic, entry) => {
+    setLogs((prev) => prev.map((l) => l.id === logId ? { ...l, [field]: optimistic } : l));
+    if (!window.chalklineApi) { await safeSet(`log:${logId}`, JSON.stringify({ ...entry, [field]: optimistic }), true); return; }
+    try {
+      const list = await window.chalklineApi.toggleReaction(logId, field);
+      setLogs((prev) => prev.map((l) => l.id === logId ? { ...l, [field]: Array.isArray(list) ? list : optimistic } : l));
+    } catch {
+      setLogs((prev) => prev.map((l) => l.id === logId ? { ...l, [field]: entry[field] || [] } : l));
+    }
   };
   const toggleKudo = async (logId) => {
     const entry = logs.find((l) => l.id === logId);
     if (!entry) return;
     const kudos = entry.kudos || [];
     const nextKudos = kudos.includes(me) ? kudos.filter((s) => s !== me) : [...kudos, me];
-    const next = { ...entry, kudos: nextKudos };
-    await safeSet(`log:${logId}`, JSON.stringify(next), true);
-    setLogs((prev) => prev.map((l) => l.id === logId ? next : l));
+    await toggleListOnServer(logId, "kudos", nextKudos, entry);
   };
   const toggleSave = async (logId) => {
     const entry = logs.find((l) => l.id === logId);
     if (!entry) return;
     const savedBy = entry.savedBy || [];
-    const next = { ...entry, savedBy: savedBy.includes(me) ? savedBy.filter((s) => s !== me) : [...savedBy, me] };
-    await safeSet(`log:${logId}`, JSON.stringify(next), true);
-    setLogs((prev) => prev.map((l) => l.id === logId ? next : l));
+    await toggleListOnServer(logId, "savedBy", savedBy.includes(me) ? savedBy.filter((s) => s !== me) : [...savedBy, me], entry);
   };
   const deleteLog = async (logId) => {
     try {
@@ -3747,28 +3759,32 @@ function ChalklineApp() {
       await window.storage.delete(`log:${logId}`, true);
     } catch {
     }
-    try {
-      await window.storage.delete(`comments:${logId}`, true);
-    } catch {
-    }
+    (commentsMap[logId] || []).forEach((cm) => { if (cm.id) window.storage.delete(`comment:${cm.id}`, true).catch(() => {}); });
   };
   const addSession = async (session) => {
     await safeSet(`session:${session.id}`, JSON.stringify(session), true);
     setSessions((prev) => [...prev, session]);
   };
+  const membershipOnServer = async (s, join, optimistic) => {
+    const id = s.id;
+    setSessions((prev) => prev.map((x) => x.id === id ? { ...x, participants: optimistic } : x));
+    if (!window.chalklineApi) { await safeSet(`session:${id}`, JSON.stringify({ ...s, participants: optimistic }), true); return; }
+    try {
+      const list = await window.chalklineApi.setSessionMembership(id, join);
+      setSessions((prev) => prev.map((x) => x.id === id ? { ...x, participants: Array.isArray(list) ? list : optimistic } : x));
+    } catch {
+      setSessions((prev) => prev.map((x) => x.id === id ? { ...x, participants: s.participants } : x));
+    }
+  };
   const joinSession = async (id) => {
     const s = sessions.find((x) => x.id === id);
     if (!s || s.participants.includes(me)) return;
-    const next = { ...s, participants: [...s.participants, me] };
-    await safeSet(`session:${id}`, JSON.stringify(next), true);
-    setSessions((prev) => prev.map((x) => x.id === id ? next : x));
+    await membershipOnServer(s, true, [...s.participants, me]);
   };
   const leaveSession = async (id) => {
     const s = sessions.find((x) => x.id === id);
     if (!s) return;
-    const next = { ...s, participants: s.participants.filter((p) => p !== me) };
-    await safeSet(`session:${id}`, JSON.stringify(next), true);
-    setSessions((prev) => prev.map((x) => x.id === id ? next : x));
+    await membershipOnServer(s, false, s.participants.filter((p) => p !== me));
   };
   const deleteSession = async (id) => {
     setSessions((prev) => prev.filter((s) => s.id !== id));
