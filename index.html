@@ -27,7 +27,7 @@
     "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
     "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react",
     "recharts": "https://esm.sh/recharts@2.12.7?external=react,react-dom",
-    "@supabase/supabase-js": "https://esm.sh/@supabase/supabase-js@2"
+    "@supabase/supabase-js": "https://esm.sh/@supabase/supabase-js@2.119.0"
   }
 }
 </script>
@@ -92,7 +92,8 @@
   const TABLE_MAP = {
     profile: { table: "profiles", idCol: "slug" },
     log: { table: "posts", idCol: "id" },
-    comments: { table: "comments", idCol: "post_id" },
+    comments: { table: "comments", idCol: "post_id" }, // old: one list per log, read-only now
+    comment: { table: "post_comments", idCol: "id" },
     session: { table: "sessions", idCol: "id" },
     thread: { table: "threads", idCol: "id" },
   };
@@ -213,6 +214,7 @@
       const row = { [cfg.idCol]: id, data: parsed, updated_at: new Date().toISOString() };
       if (prefix === "log") { row.author_slug = parsed.authorSlug; row.privacy = parsed.privacy || "public"; }
       if (prefix === "session") { row.creator_slug = parsed.creatorSlug; }
+      if (prefix === "comment") { row.post_id = parsed.postId; row.author_slug = parsed.authorSlug; }
 
       // Try UPDATE first. Using upsert() here would also evaluate the INSERT
       // policy (even for existing rows), which is stricter than UPDATE for
@@ -263,6 +265,20 @@
       if (error) throw error;
       const keys = (data || []).map((r) => `${cleanPrefix}:${r[cfg.idCol]}`);
       return { keys, prefix: prefixArg, shared: true };
+    },
+  };
+
+  // Changes to other people's things go through server functions that touch only one list.
+  window.chalklineApi = {
+    async toggleReaction(postId, field) {
+      const { data, error } = await supabase.rpc("toggle_post_reaction", { p_id: postId, p_field: field });
+      if (error) throw error;
+      return data;
+    },
+    async setSessionMembership(sessionId, join) {
+      const { data, error } = await supabase.rpc("set_session_membership", { p_id: sessionId, p_join: join });
+      if (error) throw error;
+      return data;
     },
   };
 
